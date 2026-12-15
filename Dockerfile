@@ -1,22 +1,23 @@
-FROM golang:1.21-alpine AS builder
+FROM golang:1.27-alpine AS builder
 
 WORKDIR /app
 
-# Copy only go.mod initially to cache dependencies
-COPY go.mod ./
-# If you have go.sum, copy it too: COPY go.mod go.sum ./
+# Copy only the module files first, so the dependencies stay in the build cache
+COPY go.mod go.sum ./
 RUN go mod download
 
 COPY . .
 
-RUN CGO_ENABLED=0 GOOS=linux go build -o shortener-app cmd/server/main.go
+RUN CGO_ENABLED=0 go build -o shortener-app ./cmd/server
 
 # Final Stage
-FROM alpine:latest
+FROM alpine:3.22
 
 WORKDIR /app
 
 COPY --from=builder /app/shortener-app .
+
+USER nobody
 
 EXPOSE 8080
 

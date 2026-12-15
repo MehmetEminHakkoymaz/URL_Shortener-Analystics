@@ -1,24 +1,66 @@
-name: Go
+name: Tests
 
 on:
   push:
-    branches: [ "main" ]
   pull_request:
-    branches: [ "main" ]
+
+permissions:
+  contents: read
 
 jobs:
-  build:
+  test:
+    runs-on: ubuntu-latest
+    services:
+      postgres:
+        image: postgres:15-alpine
+        env:
+          POSTGRES_PASSWORD: postgres
+          POSTGRES_DB: shortener
+        ports: ["5432:5432"]
+        options: --health-cmd "pg_isready -U postgres" --health-interval 3s --health-retries 20
+      redis:
+        image: redis:7-alpine
+        ports: ["6379:6379"]
+        options: --health-cmd "redis-cli ping" --health-interval 3s --health-retries 10
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-go@v5
+        with:
+          go-version: "1.27"
+      - name: Check formatting
+        run: test -z "$(gofmt -l .)"
+      - run: go vet ./...
+      - run: go test -race -v ./...
+        env:
+          TEST_DATABASE_URL: host=localhost user=postgres password=postgres dbname=shortener port=5432 sslmode=disable
+          TEST_REDIS_ADDR: localhost:6379
+
+  # Starts the whole stack with Docker Compose and uses it like a client does.
+  compose:
     runs-on: ubuntu-latest
     steps:
-    - uses: actions/checkout@v3
-
-    - name: Set up Go
-      uses: actions/setup-go@v4
-      with:
-        go-version: '1.21'
-
-    - name: Build
-      run: go build -v ./...
-
-    - name: Test
-      run: go test -v ./...
+      - uses: actions/checkout@v4
+      - run: docker compose up -d --build --wait
+      - name: Shorten, open and count a link
+        run: |
+          set -euo pipefail
+          short=$(curl -sf localhost:8080/shorten -H 'Content-Type: application/json' -d '{"url":"https://example.com/page"}' | jq -r .short_url)
+          echo "Short link: $short"
+          for i in 1 2 3; do
+            test "$(curl -s -o /dev/null -w '%{http_code} %{redirect_url}' "$short")" = "302 https://example.com/page"
+          done
+          sleep 1
+          curl -sf "localhost:8080/stats/${short##*/}" | tee /dev/stderr | jq -e '.visits == 3'
+          test "$(curl -s -o /dev/null -w '%{http_code}' localhost:8080/shorten -H 'Content-Type: application/json' -d '{"url":"javascript:alert(1)"}')" = 400
+          test "$(curl -s -o /dev/null -w '%{http_code}' localhost:8080/unknown)" = 404
+          curl -sf localhost:8080/metrics | grep '^shortener_redirects_total 3$'
+      - name: Links work while Redis is down, and the app stops cleanly
+        run: |
+          set -euo pipefail
+          docker compose stop redis
+          short=$(curl -sf localhost:8080/shorten -H 'Content-Type: application/json' -d '{"url":"https://example.org"}' | jq -r .short_url)
+          test "$(curl -s -o /dev/null -w '%{http_code}' "$short")" = 302
+          docker compose stop app
+          test "$(docker inspect -f '{{.State.ExitCode}}' "$(docker compose ps -aq app)")" = 0
+      - if: failure()
+        run: docker compose logs

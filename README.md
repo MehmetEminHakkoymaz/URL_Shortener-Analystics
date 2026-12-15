@@ -1,94 +1,83 @@
 # URL Shortener & Analytics
 
-![Go](https://img.shields.io/badge/Go-1.21+-00ADD8?style=for-the-badge&logo=go)
-![Docker](https://img.shields.io/badge/Docker-Enabled-2496ED?style=for-the-badge&logo=docker)
-![License](https://img.shields.io/badge/License-MIT-green?style=for-the-badge)
+[![Tests](https://github.com/MehmetEminHakkoymaz/url-shortener/actions/workflows/test.yml/badge.svg)](https://github.com/MehmetEminHakkoymaz/url-shortener/actions/workflows/test.yml)
 
-A high-performance URL Shortener and Analytics service built with **Go (Golang)**, following **Clean Architecture** principles. Designed for scalability and maintainability.
+A link shortening service written in Go. It stores links in PostgreSQL, uses Redis as a cache for redirects, counts the visits of every link and exposes Prometheus metrics.
 
-## 🚀 Features
+## Run it
 
-- **Short Core Generation**: Efficient Base62 encoding for unique short links.
-- **Analytics**: Tracks click counts (extensible for geo/device data).
-- **High Performance**: 
-  - **Redis Caching**: Sub-millisecond redirect performance.
-  - **PostgreSQL**: Durable storage for link data.
-- **Architecture**:
-  - **Clean Architecture**: Decoupled core logic from frameworks and drivers.
-  - **Dependency Injection**: Highly testable components.
-- **Observability**: Prometheus metrics exposed at `/metrics`.
-- **DevOps**: Dockerized and ready for orchestration with Docker Compose.
-
-## 🛠 Tech Stack
-
-- **Language**: Go 1.21
-- **Framework**: Echo v4 (High performance web framework)
-- **Database**: PostgreSQL (with GORM)
-- **Cache**: Redis
-- **Metrics**: Prometheus
-- **Containerization**: Docker & Docker Compose
-- **CI/CD**: GitHub Actions
-
-## 📂 Project Structure
+You need Docker with Docker Compose.
 
 ```bash
-.
-├── cmd/
-│   └── server/          # Application entry point
-├── internal/
-│   ├── core/
-│   │   ├── domain/      # Business entities
-│   │   ├── ports/       # Interfaces (Input/Output ports)
-│   │   └── services/    # Business logic implementation
-│   ├── adapters/
-│   │   ├── handlers/    # HTTP handlers (Echo)
-│   │   └── repository/  # DB & Cache implementations
-│   └── config/          # Configuration headers
-├── pkg/
-│   └── base62/          # Shared encoding utility
-├── docker-compose.yml   # Infrastructure setup
-└── Dockerfile           # App container definition
+git clone https://github.com/MehmetEminHakkoymaz/url-shortener.git
+cd url-shortener
+docker compose up -d --build --wait
 ```
 
-## ⚡ Quick Start
+On Windows, `run_demo.ps1` starts the services and creates a sample link.
 
-### Prerequisites
-- Docker & Docker Compose
+## API
 
-### Run with Docker
+| Method | Path | Description |
+|---|---|---|
+| `POST` | `/shorten` | Creates a short link |
+| `GET` | `/:code` | Redirects to the original address and counts the visit |
+| `GET` | `/stats/:code` | Returns the original address, creation time and number of visits |
+| `GET` | `/metrics` | Prometheus metrics |
+| `GET` | `/health` | Health check |
 
-1. **Clone the repository:**
-   ```bash
-   git clone https://github.com/YOUR_USERNAME/url-shortener.git
-   cd url-shortener
-   ```
+```bash
+curl localhost:8080/shorten -H 'Content-Type: application/json' -d '{"url":"https://example.com"}'
+# {"short_url":"http://localhost:8080/4kZ9qTb"}
 
-2. **Start the services:**
-   ```bash
-   docker-compose up --build
-   ```
+curl localhost:8080/stats/4kZ9qTb
+# {"id":"4kZ9qTb","original_url":"https://example.com","created_at":"2026-12-15T18:30:00Z","visits":3}
+```
 
-3. **Access the application:**
-   - **Create Short Link**: `POST http://localhost:8080/shorten`
-     ```json
-     { "url": "https://www.google.com" }
-     ```
-   - **Metrics**: `http://localhost:9090` (Prometheus)
+Prometheus runs at `http://localhost:9090`. The service adds two counters to the default Go metrics: `shortener_links_created_total` and `shortener_redirects_total`.
 
-## 🧪 Testing
+## Settings
 
-Ran automatically via GitHub Actions on push. To run locally:
+| Variable | Default |
+|---|---|
+| `BASE_URL` | `http://localhost:<PORT>`, the public address used in short links |
+| `PORT` | `8080` |
+| `DATABASE_URL` | PostgreSQL on `localhost:5432` |
+| `REDIS_ADDR` | `localhost:6379` |
+
+## How it works
+
+- **Short codes** are random numbers from `crypto/rand`, written in Base62 with at most 7 characters. If a code is already in use, the service tries another one.
+- **Redirects** use Redis first and PostgreSQL on a miss. If Redis is down, the service continues with PostgreSQL.
+- **Visits** are saved in the background, so a redirect does not wait for the database. On shutdown the service saves the pending visits before it exits.
+- **302 instead of 301:** browsers cache permanent redirects, so later visits would not reach the service and would not be counted.
+- **Only `http` and `https` addresses** of at most 2048 characters are accepted.
+
+## Project structure
+
+The business logic does not depend on the web framework or the databases (hexagonal architecture).
+
+```
+cmd/server/              entry point
+internal/core/domain/    entities and errors
+internal/core/ports/     interfaces
+internal/core/services/  business logic
+internal/adapters/       HTTP handlers, PostgreSQL and Redis
+pkg/base62/              Base62 encoding
+```
+
+## Tests
 
 ```bash
 go test ./...
 ```
 
-## 🏗 Architecture Decisions
+The PostgreSQL and Redis tests run only when `TEST_DATABASE_URL` and `TEST_REDIS_ADDR` are set. GitHub Actions runs all tests on every push, then starts the full stack with Docker Compose and checks it from the outside.
 
-- **Why Go?**: Go was chosen for its raw performance, concurrency support (Goroutines), and static typing, making it perfect for high-throughput services like a URL redirector.
-- **Hexagonal Architecture**: We separated the domain logic (`internal/core`) from infrastructure (`internal/adapters`). This allows us to switch databases (e.g., from Postgres to MongoDB) or web frameworks without touching the business rules.
-- **Redis + Postgres**: We use a "Write-Through" or "Cache-Aside" strategy where hot links live in Redis for speed, while Postgres ensures durability.
+## Limits
+
+There is no user account or rate limit, and anyone who knows a short code can see its statistics. Add these before running the service on the public internet.
 
 ## License
 
-MIT
+[MIT](LICENSE)

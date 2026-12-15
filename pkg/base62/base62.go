@@ -1,7 +1,9 @@
 package base62
 
 import (
+	"errors"
 	"math"
+	"slices"
 	"strings"
 )
 
@@ -10,37 +12,35 @@ const (
 	base     = uint64(len(alphabet))
 )
 
-// Encode converts a generic integer ID to a Base62 string.
-// Note: In a real distributed system, we might use a dedicated ID generator (Snowflake).
-// For this portfolio, we'll encode an auto-incrementing integer or hash.
+var ErrInvalid = errors.New("invalid base62 string")
+
+// Encode converts a number to a Base62 string.
 func Encode(num uint64) string {
 	if num == 0 {
-		return string(alphabet[0])
+		return alphabet[:1]
 	}
 
-	var sb strings.Builder
+	var digits []byte
 	for num > 0 {
-		rem := num % base
-		sb.WriteByte(alphabet[rem])
-		num = num / base
+		digits = append(digits, alphabet[num%base])
+		num /= base
 	}
-
-	// Reverse the string
-	runes := []rune(sb.String())
-	for i, j := 0, len(runes)-1; i < j; i, j = i+1, j-1 {
-		runes[i], runes[j] = runes[j], runes[i]
-	}
-	return string(runes)
+	slices.Reverse(digits)
+	return string(digits)
 }
 
-// Decode converts a Base62 string back to a uint64.
+// Decode converts a Base62 string back to a number. It returns ErrInvalid for an
+// empty string, a character outside the alphabet, or a value that does not fit in uint64.
 func Decode(token string) (uint64, error) {
+	if token == "" {
+		return 0, ErrInvalid
+	}
+
 	var num uint64
 	for _, char := range token {
 		idx := strings.IndexRune(alphabet, char)
-		if idx == -1 {
-			// error handling skipped for brevity
-			return 0, nil
+		if idx == -1 || num > (math.MaxUint64-uint64(idx))/base {
+			return 0, ErrInvalid
 		}
 		num = num*base + uint64(idx)
 	}

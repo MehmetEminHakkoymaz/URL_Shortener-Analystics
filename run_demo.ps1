@@ -1,44 +1,23 @@
-Write-Host "🚀 URL Kısaltıcı Başlatılıyor..." -ForegroundColor Cyan
+﻿# Servisleri başlatır ve örnek bir kısa bağlantı oluşturur.
 
-# 1. Docker Kontrolü
-Write-Host "🔍 Docker kontrol ediliyor..."
-docker info > $null 2>&1
+docker info 2>$null | Out-Null
 if ($LASTEXITCODE -ne 0) {
-    Write-Host "❌ HATA: Docker çalışmıyor veya erişilemiyor!" -ForegroundColor Red
-    Write-Host "👉 Lütfen Docker Desktop uygulamasını başlatın ve 'Engine running' olduğunda bu scripti tekrar çalıştırın." -ForegroundColor Yellow
+    Write-Host "Docker çalışmıyor. Docker Desktop'ı başlatıp yeniden deneyin." -ForegroundColor Red
     exit 1
 }
 
-# 2. Sistemi Ayağa Kaldır
-Write-Host "📦 Konteynerler derleniyor ve başlatılıyor (Bu işlem ilk seferde biraz sürebilir)..." -ForegroundColor Yellow
-docker-compose up -d --build
-
+Write-Host "Servisler başlatılıyor. İlk seferde birkaç dakika sürebilir."
+docker compose up -d --build --wait
 if ($LASTEXITCODE -ne 0) {
-    Write-Host "❌ Docker Compose hatası!" -ForegroundColor Red
+    Write-Host "Servisler başlatılamadı. Ayrıntılar için: docker compose logs" -ForegroundColor Red
     exit 1
 }
 
-Write-Host "✅ Sistem başarıyla ayağa kalktı!" -ForegroundColor Green
-Write-Host "⏳ Servislerin tam olarak hazır olması için 5 saniye bekleniyor..."
-Start-Sleep -Seconds 5
+$body = @{ url = "https://github.com/MehmetEminHakkoymaz/url-shortener" } | ConvertTo-Json
+$link = (Invoke-RestMethod -Uri "http://localhost:8080/shorten" -Method Post -Body $body -ContentType "application/json").short_url
+$code = $link.Split("/")[-1]
 
-# 3. Test İsteği (Demo)
-$targetUrl = "https://github.com/mehak/url-shortener-demo"
-Write-Host "🧪 Test: '$targetUrl' kısaltılıyor..." -ForegroundColor Yellow
-
-try {
-    $body = @{ url = $targetUrl } | ConvertTo-Json
-    $response = Invoke-RestMethod -Uri "http://localhost:8080/shorten" -Method Post -Body $body -ContentType "application/json"
-    
-    $shortUrl = $response.short_url
-    Write-Host "`n🎉 BAŞARILI! Linkin hazır:" -ForegroundColor Green
-    Write-Host "🔗 $shortUrl" -ForegroundColor Cyan -BackgroundColor Black
-    
-    Write-Host "`nℹ️  Bu linki tarayıcında açarsan GitHub'a yönleneceksin."
-    Write-Host "📊 Metrikler için: http://localhost:9090"
-} catch {
-    Write-Host "⚠️ Test isteği başarısız oldu. Servis henüz tam başlamamış olabilir." -ForegroundColor Red
-    Write-Host "Hata Detayı: $_"
-}
-
-Write-Host "`n👋 Çıkış yapmak ve sistemi durdurmak için 'docker-compose down' komutunu kullanabilirsin." -ForegroundColor Gray
+Write-Host "Kısa bağlantı: $link" -ForegroundColor Green
+Write-Host "İstatistikler: http://localhost:8080/stats/$code"
+Write-Host "Prometheus:    http://localhost:9090"
+Write-Host "Durdurmak için: docker compose down"

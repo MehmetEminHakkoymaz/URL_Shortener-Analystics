@@ -2,6 +2,7 @@ package repository
 
 import (
 	"context"
+	"errors"
 	"url-shortener/internal/core/domain"
 	"url-shortener/internal/core/ports"
 
@@ -12,17 +13,26 @@ type postgresRepository struct {
 	db *gorm.DB
 }
 
+// NewPostgresRepository needs a db opened with gorm.Config{TranslateError: true}.
 func NewPostgresRepository(db *gorm.DB) ports.URLRepository {
 	return &postgresRepository{db: db}
 }
 
 func (r *postgresRepository) Save(ctx context.Context, url *domain.URL) error {
-	return r.db.WithContext(ctx).Create(url).Error
+	err := r.db.WithContext(ctx).Create(url).Error
+	if errors.Is(err, gorm.ErrDuplicatedKey) {
+		return domain.ErrCodeTaken
+	}
+	return err
 }
 
 func (r *postgresRepository) GetByID(ctx context.Context, id string) (*domain.URL, error) {
 	var url domain.URL
-	if err := r.db.WithContext(ctx).First(&url, "id = ?", id).Error; err != nil {
+	err := r.db.WithContext(ctx).First(&url, "id = ?", id).Error
+	if errors.Is(err, gorm.ErrRecordNotFound) {
+		return nil, domain.ErrNotFound
+	}
+	if err != nil {
 		return nil, err
 	}
 	return &url, nil
